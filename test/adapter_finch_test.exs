@@ -240,6 +240,88 @@ defmodule ExVCR.Adapter.FinchTest do
     end
   end
 
+  test "stream_while replays the recorded response" do
+    use_cassette "example_finch" do
+      {:ok, entries} =
+        Finch.build(:get, "http://example.com")
+        |> Finch.stream_while(ExVCRFinch, [], fn entry, acc -> {:cont, [entry | acc]} end)
+
+      entries = Enum.reverse(entries)
+
+      assert [{:status, 200}, {:headers, headers}, {:data, body}] = entries
+      assert Map.new(headers)["content-type"] == "text/html; charset=UTF-8"
+      assert body =~ ~r/Example Domain/
+    end
+  end
+
+  test "stream_while accepts options" do
+    use_cassette "example_finch" do
+      {:ok, status} =
+        Finch.build(:get, "http://example.com")
+        |> Finch.stream_while(
+          ExVCRFinch,
+          nil,
+          fn
+            {:status, status}, _acc -> {:cont, status}
+            _entry, acc -> {:cont, acc}
+          end,
+          receive_timeout: 10_000
+        )
+
+      assert status == 200
+    end
+  end
+
+  test "stream_while stops replaying when the callback halts" do
+    use_cassette "example_finch" do
+      {:ok, entries} =
+        Finch.build(:get, "http://example.com")
+        |> Finch.stream_while(ExVCRFinch, [], fn
+          {:status, _} = entry, acc -> {:cont, [entry | acc]}
+          {:headers, _} = entry, acc -> {:halt, [entry | acc]}
+        end)
+
+      assert [{:headers, _}, {:status, 200}] = entries
+    end
+  end
+
+  test "stream_while with multiple requests" do
+    use_cassette "example_finch_multiple" do
+      assert {:ok, 200} = stream_status("http://example.com")
+      assert {:ok, 404} = stream_status("http://example.com/2")
+    end
+  end
+
+  test "stream_while with error returns the reason and the accumulator" do
+    use_cassette "error_finch" do
+      assert {:error, %Mint.TransportError{reason: :nxdomain}, :untouched} =
+               Finch.build(:get, "http://invalid_url")
+               |> Finch.stream_while(ExVCRFinch, :untouched, fn _entry, acc -> {:cont, acc} end)
+    end
+  end
+
+  test "stub request works for stream_while" do
+    use_cassette :stub, url: "http://example.com/", body: "Stub Response", status_code: 200 do
+      {:ok, entries} =
+        Finch.build(:get, "http://example.com")
+        |> Finch.stream_while(ExVCRFinch, [], fn entry, acc -> {:cont, [entry | acc]} end)
+
+      assert Enum.reverse(entries) == [
+               {:status, 200},
+               {:headers, [{"content-type", "text/html"}]},
+               {:data, "Stub Response"}
+             ]
+    end
+  end
+
+  defp stream_status(url) do
+    Finch.build(:get, url)
+    |> Finch.stream_while(ExVCRFinch, nil, fn
+      {:status, status}, _acc -> {:cont, status}
+      _entry, acc -> {:cont, acc}
+    end)
+  end
+
   defp assert_response({:ok, response}, function \\ nil) do
     assert response.status in 200..299
     assert Map.new(response.headers)["connection"] == "keep-alive"

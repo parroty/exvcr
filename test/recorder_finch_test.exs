@@ -41,6 +41,67 @@ defmodule ExVCR.RecorderFinchTest do
     end
   end
 
+  test "forcefully getting response from server using stream_while" do
+    use_cassette "server_stream_while" do
+      {:ok, entries} =
+        Finch.build(:get, @url)
+        |> Finch.stream_while(ExVCRFinch, [], fn entry, acc -> {:cont, [entry | acc]} end)
+
+      assert collected_body(entries) =~ ~r/test_response/
+      assert {:status, 200} in entries
+    end
+
+    # The recorded cassette can be replayed back into stream_while.
+    use_cassette "server_stream_while" do
+      {:ok, entries} =
+        Finch.build(:get, @url)
+        |> Finch.stream_while(ExVCRFinch, [], fn entry, acc -> {:cont, [entry | acc]} end)
+
+      assert collected_body(entries) =~ ~r/test_response/
+      assert {:status, 200} in entries
+    end
+
+    # ...and into a plain request.
+    use_cassette "server_stream_while" do
+      {:ok, response} = Finch.build(:get, @url) |> Finch.request(ExVCRFinch)
+      assert response.status == 200
+      assert response.body =~ ~r/test_response/
+    end
+  end
+
+  test "forcefully getting response from server using stream_while with error" do
+    use_cassette "server_stream_while_error" do
+      assert {:error, %Mint.TransportError{reason: :nxdomain}, :untouched} =
+               Finch.build(:get, "http://invalid_url")
+               |> Finch.stream_while(ExVCRFinch, :untouched, fn _entry, acc -> {:cont, acc} end)
+    end
+
+    use_cassette "server_stream_while_error" do
+      assert {:error, %Mint.TransportError{reason: :nxdomain}, :untouched} =
+               Finch.build(:get, "http://invalid_url")
+               |> Finch.stream_while(ExVCRFinch, :untouched, fn _entry, acc -> {:cont, acc} end)
+    end
+  end
+
+  test "replace sensitive data in body when recording via stream_while" do
+    ExVCR.Config.filter_sensitive_data("test_response", "PLACEHOLDER")
+
+    use_cassette "server_stream_while_sensitive_data_in_body" do
+      {:ok, entries} =
+        Finch.build(:get, @url)
+        |> Finch.stream_while(ExVCRFinch, [], fn entry, acc -> {:cont, [entry | acc]} end)
+
+      # The data reaches the callback unfiltered, as it comes straight from the server.
+      assert collected_body(entries) =~ ~r/test_response/
+    end
+
+    cassette = File.read!("#{@dummy_cassette_dir}/server_stream_while_sensitive_data_in_body.json")
+    assert cassette =~ "PLACEHOLDER"
+    refute cassette =~ "test_response"
+
+    ExVCR.Config.filter_sensitive_data(nil)
+  end
+
   test "forcefully getting response from server with error" do
     use_cassette "server_error1" do
       {:error, reason} = Finch.build(:get, "http://invalid_url") |> Finch.request(ExVCRFinch)
@@ -178,5 +239,12 @@ defmodule ExVCR.RecorderFinchTest do
     end
 
     ExVCR.Config.response_headers_blacklist([])
+  end
+
+  defp collected_body(entries) do
+    entries
+    |> Enum.reverse()
+    |> Enum.filter(&match?({:data, _}, &1))
+    |> Enum.map_join(fn {:data, data} -> data end)
   end
 end

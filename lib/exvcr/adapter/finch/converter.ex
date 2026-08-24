@@ -44,6 +44,11 @@ if Code.ensure_loaded?(Finch) do
       request_to_string([request, finch_module, []])
     end
 
+    # Finch.stream_while/5, where the acc and the callback carry no recordable information.
+    defp request_to_string([request, finch_module, _acc, _fun, opts]) do
+      request_to_string([request, finch_module, opts])
+    end
+
     defp request_to_string([request, _finch_module, opts]) do
       url =
         Util.build_url(request.scheme, request.host, request.path, request.port, request.query)
@@ -69,6 +74,11 @@ if Code.ensure_loaded?(Finch) do
     end
 
     defp response_to_string({:ok, %Finch.Response{} = response}), do: response_to_string(response)
+
+    # Finch.stream_while/5 results, where the response was collected from the streamed entries.
+    defp response_to_string({:ok, {%Finch.Response{} = response, _acc}}), do: response_to_string(response)
+
+    defp response_to_string({:error, reason, {%Finch.Response{}, _acc}}), do: response_to_string({:error, reason})
 
     defp response_to_string(%Finch.Response{} = response) do
       %ExVCR.Response{
